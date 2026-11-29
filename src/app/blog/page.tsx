@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { supabase, describeSupabaseError } from "@/lib/supabase";
 import { Calendar, User, Search, BookOpen, Loader2, ArrowRight } from "lucide-react";
 import Link from "next/link";
+import { blogPath } from "@/lib/slug";
 
 export const dynamic = 'force-dynamic';
 
@@ -15,6 +16,7 @@ interface Blog {
   image_url: string;
   author: string;
   created_at: string;
+  slug?: string | null;
 }
 
 export default function BlogList() {
@@ -185,7 +187,7 @@ export default function BlogList() {
                   <div className="mt-auto pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                     <span className="text-[11px] font-black uppercase tracking-widest text-[#D22027]">BUILDMART INSIGHTS</span>
                     <Link 
-                      href={`/blog/${blog.id}`}
+                      href={blogPath(blog)}
                       className="text-[#D22027] group-hover:translate-x-1.5 transition-transform duration-300 font-black text-sm flex items-center gap-1"
                     >
                       Read Post <ArrowRight className="w-4 h-4" />

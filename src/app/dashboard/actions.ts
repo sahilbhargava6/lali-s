@@ -15,6 +15,7 @@ import {
 } from "@/lib/admin-auth";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { describeSupabaseError } from "@/lib/supabase";
+import { blogPath, isUuid, slugify } from "@/lib/slug";
 
 export type ActionResult<T = undefined> =
   | { ok: true; data?: T; notice?: string }
@@ -29,6 +30,7 @@ export interface BlogInput {
   meta_title: string | null;
   meta_description: string | null;
   meta_keywords: string | null;
+  slug: string;
 }
 
 const SESSION_EXPIRED: ActionResult<never> = {
@@ -108,7 +110,7 @@ function isMissingColumnError(error: { code?: string; message?: string } | null)
   return !!error && (error.code === "PGRST204" || error.code === "42703" || /column/i.test(error.message ?? ""));
 }
 
-export async function saveBlog(input: BlogInput, editingId: string | null): Promise<ActionResult> {
+export async function saveBlog(input: BlogInput, editingId: string | null): Promise<ActionResult<{ path: string }>> {
   if (!(await isAdmin())) return SESSION_EXPIRED;
 
   const { blog, seo } = cleanBlogInput(input);
@@ -116,28 +118,70 @@ export async function saveBlog(input: BlogInput, editingId: string | null): Prom
     return { ok: false, error: "Please fill in the title, summary, and article content." };
   }
 
+  // Empty slug field -> generate from the title
+  const slug = slugify(cleanText(input.slug, 300) || blog.title);
+  if (!slug) {
+    return { ok: false, error: "Please enter a URL slug using letters or numbers." };
+  }
+  if (isUuid(slug)) {
+    return { ok: false, error: "That URL slug looks like an article ID. Please choose a different slug." };
+  }
+
   try {
     const supabase = getSupabaseAdmin();
+
+    // Slugs must be unique. A missing column means the slug setup SQL hasn't been run yet.
+    let slugSupported = true;
+    let dupQuery = supabase.from("blogs").select("id").eq("slug", slug);
+    if (editingId) dupQuery = dupQuery.neq("id", editingId);
+    const { data: duplicates, error: dupError } = await dupQuery.limit(1);
+    if (dupError) {
+      if (!isMissingColumnError(dupError)) throw dupError;
+      slugSupported = false;
+    } else if (duplicates.length > 0) {
+      return {
+        ok: false,
+        error: `Another article already uses the web address /blog/${slug}. Please change the URL slug, for example to "${slug}-2".`,
+      };
+    }
+
     const write = (row: Record<string, unknown>) =>
       editingId
         ? supabase.from("blogs").update(row).eq("id", editingId).select("id")
         : supabase.from("blogs").insert([row]).select("id");
 
-    let { data, error } = await write({ ...blog, ...seo });
-    let notice: string | undefined;
-
-    // SEO columns not added to the table yet: save the article itself and tell the admin
-    if (isMissingColumnError(error)) {
-      ({ data, error } = await write(blog));
-      notice =
-        "Article saved, but the SEO fields were not stored because the database is missing the SEO columns. Run the setup SQL in the Supabase SQL Editor to enable them.";
+    // Save everything; if optional columns (slug, SEO) don't exist yet, fall back to fewer fields
+    const rows: Record<string, unknown>[] = [
+      ...(slugSupported ? [{ ...blog, ...seo, slug }] : []),
+      { ...blog, ...seo },
+      blog,
+    ];
+    let result = await write(rows[0]);
+    let saved = rows[0];
+    for (const row of rows.slice(1)) {
+      if (!isMissingColumnError(result.error)) break;
+      result = await write(row);
+      saved = row;
     }
 
-    if (error) throw error;
-    if (editingId && (!data || data.length === 0)) {
+    const { data, error } = result;
+    if (error) {
+      if (error.code === "23505") {
+        return { ok: false, error: `Another article already uses the web address /blog/${slug}. Please change the URL slug.` };
+      }
+      throw error;
+    }
+    if (!data || data.length === 0) {
       return { ok: false, error: "That article no longer exists. It may have been deleted." };
     }
-    return { ok: true, notice };
+
+    const skipped = [!("slug" in saved) && "URL slug", !("meta_title" in saved) && "SEO fields"].filter(Boolean);
+    const notice = skipped.length
+      ? `Article saved, but the ${skipped.join(" and ")} could not be stored because the database is missing ${skipped.length > 1 ? "those columns" : "that column"}. Run the latest setup SQL in the Supabase SQL Editor.`
+      : undefined;
+
+    const savedSlug = "slug" in saved ? slug : null;
+    return { ok: true, notice, data: { path: blogPath({ id: data[0].id, slug: savedSlug }) } };
   } catch (err) {
     return failure(err, "Failed to save blog post.");
   }

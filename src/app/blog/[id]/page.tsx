@@ -1,5 +1,8 @@
 import type { Metadata } from 'next';
+import { cache } from 'react';
+import { permanentRedirect } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import { isUuid } from '@/lib/slug';
 import { ArrowLeft, Calendar, User, BookOpen } from 'lucide-react';
 import Link from 'next/link';
 import ArticleContent from '@/components/ArticleContent';
@@ -17,19 +20,27 @@ interface Blog {
   meta_title?: string;
   meta_description?: string;
   meta_keywords?: string;
+  slug?: string | null;
 }
 
+// The route segment is /blog/<key>: the post's URL slug, or its id (older links and posts saved before slugs)
 interface PageProps {
   params: Promise<{ id: string }>;
 }
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const { id } = await params;
-  const { data: blog } = await supabase
+// Shared by generateMetadata and the page so each request queries the database once
+const getBlog = cache(async (key: string): Promise<Blog | null> => {
+  const { data } = await supabase
     .from('blogs')
     .select('*')
-    .eq('id', id)
-    .single();
+    .eq(isUuid(key) ? 'id' : 'slug', key)
+    .maybeSingle();
+  return data;
+});
+
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { id } = await params;
+  const blog = await getBlog(id);
 
   if (!blog) {
     return {
@@ -68,14 +79,14 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function BlogDetail({ params }: PageProps) {
   const { id } = await params;
+  const blog = await getBlog(id);
 
-  const { data: blog, error } = await supabase
-    .from('blogs')
-    .select('*')
-    .eq('id', id)
-    .single();
+  // Old id-based link to a post that now has a slug: send visitors (and Google) to the slug address
+  if (blog?.slug && isUuid(id)) {
+    permanentRedirect(`/blog/${blog.slug}`);
+  }
 
-  if (error || !blog) {
+  if (!blog) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center pt-28 pb-12 px-4">
         <div className="bg-white border border-slate-100 p-8 rounded-3xl max-w-md w-full shadow-lg text-center">

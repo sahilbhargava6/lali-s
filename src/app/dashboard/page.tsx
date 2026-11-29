@@ -12,6 +12,7 @@ import {
 import Link from "next/link";
 import ArticleContent from "@/components/ArticleContent";
 import { login, logout, hasAdminSession, saveBlog, deleteBlog, uploadCoverImage, type ActionResult } from "./actions";
+import { blogPath, normalizeSlugInput, slugify } from "@/lib/slug";
 
 interface Blog {
   id: string;
@@ -24,6 +25,7 @@ interface Blog {
   meta_title?: string;
   meta_description?: string;
   meta_keywords?: string;
+  slug?: string | null;
 }
 
 export default function Dashboard() {
@@ -55,6 +57,11 @@ export default function Dashboard() {
   const [metaTitle, setMetaTitle] = useState("");
   const [metaDescription, setMetaDescription] = useState("");
   const [metaKeywords, setMetaKeywords] = useState("");
+
+  // URL slug: follows the title until the admin edits it (or the post already has a published slug)
+  const [slug, setSlug] = useState("");
+  const [slugEdited, setSlugEdited] = useState(false);
+  const [originalSlug, setOriginalSlug] = useState<string | null>(null);
   const [showSeoSection, setShowSeoSection] = useState(true);
   const [previewMode, setPreviewMode] = useState<"feed" | "google" | "social">("feed");
 
@@ -176,6 +183,9 @@ export default function Dashboard() {
     setMetaTitle("");
     setMetaDescription("");
     setMetaKeywords("");
+    setSlug("");
+    setSlugEdited(false);
+    setOriginalSlug(null);
     setContentTab("write");
     setShowUrlInput(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -191,6 +201,10 @@ export default function Dashboard() {
     setMetaTitle(blog.meta_title || "");
     setMetaDescription(blog.meta_description || "");
     setMetaKeywords(blog.meta_keywords || "");
+    // A published slug stays fixed when the title is edited, so existing links keep working
+    setSlug(blog.slug || slugify(blog.title));
+    setSlugEdited(Boolean(blog.slug));
+    setOriginalSlug(blog.slug ?? null);
     setShowUrlInput(false);
     setActiveTab("editor");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -314,6 +328,7 @@ export default function Dashboard() {
           meta_title: metaTitle,
           meta_description: metaDescription,
           meta_keywords: metaKeywords,
+          slug,
         },
         editingId
       );
@@ -643,7 +658,7 @@ export default function Dashboard() {
                         <td className="py-4 text-right">
                           <div className="flex justify-end items-center gap-1.5">
                             <Link
-                              href={`/blog/${blog.id}`}
+                              href={blogPath(blog)}
                               target="_blank"
                               className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
                               title="View live post"
@@ -709,11 +724,61 @@ export default function Dashboard() {
                   <input
                     type="text"
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (!slugEdited) setSlug(slugify(e.target.value));
+                    }}
                     placeholder="e.g. Modern Plywood Selection Guide for 2026"
                     className="w-full bg-slate-50 border border-slate-300 focus:border-[#D22027] focus:bg-white rounded-xl px-4 py-3 text-slate-900 font-semibold text-sm focus:outline-none transition-all shadow-sm"
                     required
                   />
+                </div>
+
+                {/* URL Slug */}
+                <div>
+                  <div className="flex items-center justify-between gap-3 mb-1.5">
+                    <label htmlFor="blog-slug" className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
+                      <Link2 className="w-3.5 h-3.5 text-slate-500" /> URL Slug
+                    </label>
+                    {slugEdited && title.trim() && slug !== slugify(title) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSlug(slugify(title));
+                          setSlugEdited(false);
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#D22027] transition-colors"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Generate from title
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-stretch rounded-xl border border-slate-300 focus-within:border-[#D22027] bg-slate-50 focus-within:bg-white shadow-sm transition-all overflow-hidden">
+                    <span className="flex items-center px-3 text-sm text-slate-400 bg-slate-100 border-r border-slate-200 font-mono shrink-0">/blog/</span>
+                    <input
+                      id="blog-slug"
+                      type="text"
+                      value={slug}
+                      onChange={(e) => {
+                        setSlug(normalizeSlugInput(e.target.value));
+                        setSlugEdited(true);
+                      }}
+                      onBlur={() => setSlug((s) => slugify(s))}
+                      placeholder="auto-generated-from-title"
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      className="flex-1 min-w-0 bg-transparent px-3 py-3 text-slate-900 font-mono text-sm focus:outline-none"
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-slate-500 break-all">
+                    Web address: <span className="font-mono text-slate-700">/blog/{slugify(slug) || "…"}</span>
+                    <span className="text-slate-400"> · lowercase letters, numbers and hyphens</span>
+                  </p>
+                  {editingId && originalSlug && slugify(slug) !== originalSlug && (
+                    <p className="mt-1.5 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                      This article is already published at /blog/{originalSlug}. Changing the slug changes its web address, and old links to it will stop working.
+                    </p>
+                  )}
                 </div>
 
                 {/* Summary */}
@@ -1286,7 +1351,7 @@ export default function Dashboard() {
                       </div>
                       <div className="flex flex-col">
                         <span className="text-[11px] font-medium text-slate-800">Lali's Buildmart</span>
-                        <span className="text-[10px] text-slate-400">https://lalisbuildmart.com › blog › {editingId || "post"}</span>
+                        <span className="text-[10px] text-slate-400">https://lalisbuildmart.com › blog › {slugify(slug) || "post"}</span>
                       </div>
                     </div>
 
