@@ -13,6 +13,7 @@ import Link from "next/link";
 import ArticleContent from "@/components/ArticleContent";
 import { login, logout, hasAdminSession, saveBlog, deleteBlog, uploadCoverImage, type ActionResult } from "./actions";
 import { blogPath, normalizeSlugInput, slugify } from "@/lib/slug";
+import { htmlToArticleText } from "@/lib/paste-format";
 
 interface Blog {
   id: string;
@@ -102,6 +103,23 @@ export default function Dashboard() {
         textarea.setSelectionRange(newStart, newEnd);
       }
     }, 15);
+  };
+
+  // Pasting from Word, Google Docs or a web page keeps headings, lists, bold, italic and links
+  // by converting them to the toolbar's formatting, instead of pasting flat text
+  const handleContentPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const html = e.clipboardData.getData("text/html");
+    const converted = html ? htmlToArticleText(html) : null;
+    if (!converted) return; // plain text: let the browser paste it as usual
+    e.preventDefault();
+    const textarea = e.currentTarget;
+    textarea.focus();
+    // insertText keeps Ctrl+Z working and fires onChange; fall back to setting the value directly
+    if (!document.execCommand("insertText", false, converted)) {
+      const { selectionStart: start, selectionEnd: end, value } = textarea;
+      setContent(value.slice(0, start) + converted + value.slice(end));
+      setTimeout(() => textarea.setSelectionRange(start + converted.length, start + converted.length), 0);
+    }
   };
 
   // The passcode is checked on the server, which sets an httpOnly session cookie
@@ -1068,6 +1086,7 @@ export default function Dashboard() {
                         ref={contentTextareaRef}
                         value={content}
                         onChange={(e) => setContent(e.target.value)}
+                        onPaste={handleContentPaste}
                         placeholder="Write your article here. Use the formatting toolbar above for Bold, Italic, Underline, Headings, Lists, Quotes, and Links..."
                         rows={14}
                         className="w-full p-4 text-slate-900 text-sm focus:outline-none leading-relaxed resize-y font-sans bg-transparent"
